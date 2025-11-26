@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>pinec-turnaje.cz</title>
+  <link rel="stylesheet" href="styly.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h1 style="display:flex;align-items:center;gap:12px;">
+  <img src="maturitní logo Dzida s názvem.svg" alt="Logo" style="height:250px;" />
+</h1>
+        <div class="row">
+          <div id="loggedAs" class="small-muted">Nezaregistrován</div>
+          <button id="openLogin" style="margin-left:12px" class="btn-ghost">Přihlášení</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Vytvořit / Spravovat turnaj</h2>
+          <p class="small-muted">Správce může vytvořit nový turnaj — ostatní se do něj přihlásí.</p>
+          <div style="display:grid;grid-template-columns:1fr 120px;gap:8px;margin-top:8px">
+            <input id="tName" placeholder="Název turnaje (např. Open 2025)" />
+            <select id="tType">
+              <option value="knockout">Pavouk - KO</option>
+              <option value="roundrobin">Skupiny - každý s každým</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input id="tDate" type="text" placeholder="Datum / čas (např. 2025-12-15 09:00)" />
+            <input id="tTables" type="text" placeholder="Počet stolů" />
+          </div>
+          <div style="margin-top:8px;display:flex;gap:8px">
+            <button id="createT">Vytvořit turnaj</button>
+            <button id="resetStorage" class="btn-ghost">Resetovat data</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h2>Seznam turnajů</h2>
+          <div id="tournaments" class="list"></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h2>Rozpis zápasů</h2>
+          <div id="matchesArea">
+            <p class="small-muted">Vyber nejprve turnaj v seznamu (upravit/otevřít).</p>
+          </div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h3>Přihlášení / Registrace účastníka</h3>
+          <div id="authArea">
+            <label>Jméno</label>
+            <input id="pName" placeholder="Jméno a příjmení" />
+            <label>Email</label>
+            <input id="pEmail" placeholder="kontakt@example.cz" />
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button id="registerPlayer">Registrovat hráče</button>
+              <button id="loginPlayer" class="btn-ghost">Přihlásit</button>
+            </div>
+            <p class="small-muted" style="margin-top:8px">Po přihlášení budeš vidět jako přihlášený v horní liště.</p>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h3>Vybraný turnaj</h3>
+          <div id="selectedInfo">
+            <p class="small-muted">Žádný turnaj</p>
+          </div>
+          <div style="margin-top:8px" id="selectedActions"></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h3>Instrukce</h3>
+          <ul class="small-muted">
+            <li>Vytvoř turnaj (jako organizátor).</li>
+            <li>Přihlas se jako hráč a zaregistruj se do turnaje.</li>
+            <li>Po otevření turnaje vpravo použij generování rozpisu.</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+
+    <footer>
+      Dzida Lukáš - pinec-turnaje
+    </footer>
+  </main>
+
+  <!-- Modální okno pro přihlášení -->
+  <div id="modal" style="display:none;position:fixed;inset:0;background:rgba(5,10,20,0.5);align-items:center;justify-content:center">
+    <div style="background:#fff;padding:18px;border-radius:10px;width:640px;max-width:92%">
+      <h3>Přihlášení (administrátor jednoduchě)</h3>
+      <p class="small-muted">Zadej jméno správce a stiskni "Přihlásit jako admin" — v reálné aplikaci použij autentizaci.</p>
+      <div style="display:flex;gap:8px">
+        <input id="adminName" placeholder="Jméno admina" />
+        <button id="loginAdmin">Přihlásit jako admin</button>
+        <button id="closeModal" class="btn-ghost">Zavřít</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- Jednoduché úložiště (localStorage) ---
+    const STORAGE_KEY = 'tt_app_v1'
+    function loadState(){
+      try{const raw = localStorage.getItem(STORAGE_KEY);return raw?JSON.parse(raw):{players:[],tournaments:[],currentPlayer:null}}
+      catch(e){console.error(e);return {players:[],tournaments:[],currentPlayer:null}}
+    }
+    function saveState(state){localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}
+    let state = loadState()
+
+    // --- Util ---
+    function uid(prefix='id'){return prefix+Math.random().toString(36).slice(2,9)}
+    function el(tag,props={},...children){const e=document.createElement(tag);Object.entries(props).forEach(([k,v])=>{if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k==='html')e.innerHTML=v;else e.setAttribute(k,v)});children.forEach(c=>{if(typeof c=='string')e.appendChild(document.createTextNode(c));else if(c) e.appendChild(c)});return e}
+
+    // --- Render seznamu turnajů ---
+    const tournamentsRoot = document.getElementById('tournaments')
+    const selectedInfo = document.getElementById('selectedInfo')
+    const selectedActions = document.getElementById('selectedActions')
+    const matchesArea = document.getElementById('matchesArea')
+
+    function renderTournaments(){
+      tournamentsRoot.innerHTML=''
+      if(!state.tournaments.length){tournamentsRoot.appendChild(el('div',{class:'small-muted'},'Žádné vytvořené turnaje'))}
+      state.tournaments.forEach(t=>{
+        const div = el('div',{class:'tournament'},
+          el('div',{class:'row',style:'justify-content:space-between'},
+            el('strong',{},t.name+' ('+t.type+')'),
+            el('div',{}, el('small',{class:'muted'},t.date || 'bez data'))
+          ),
+          el('div',{class:'small-muted'}, 'Přihlášeno: '+(t.participants?t.participants.length:0)),
+          el('div',{class:'actions',style:'margin-top:8px'},
+            el('button',{onclick:()=>openTournament(t.id)},'Otevřít'),
+            el('button',{onclick:()=>editTournament(t.id),class:'btn-ghost'},'Upravit'),
+            el('button',{onclick:()=>deleteTournament(t.id),class:'btn-ghost'},'Smazat')
+          )
+        )
+        tournamentsRoot.appendChild(div)
+      })
+    }
+
+    function openTournament(id){
+      const t = state.tournaments.find(x=>x.id===id);if(!t) return
+      selectedInfo.innerHTML=''
+      selectedInfo.appendChild(el('div',{},el('h4',{},t.name)))
+      selectedInfo.appendChild(el('div',{class:'small-muted'},'Typ: '+t.type))
+      selectedInfo.appendChild(el('div',{class:'small-muted'},'Datum: '+(t.date||'neuvedeno')))
+      selectedInfo.appendChild(el('div',{class:'small-muted'},'Stoly: '+(t.tables||'1')))
+
+      // akce
+      selectedActions.innerHTML=''
+      selectedActions.appendChild(el('div',{style:'display:flex;flex-direction:column;gap:8px'},
+        el('button',{onclick:()=>registerToTournament(id)},'Přihlásit mě do turnaje'),
+        el('button',{onclick:()=>generateSchedule(id)},'Generovat rozpis'),
+        el('button',{onclick:()=>showParticipants(id),class:'btn-ghost'},'Zobrazit účastníky'),
+      ))
+
+      // zobraz rozpis
+      renderMatchesFor(t)
+    }
+
+    function editTournament(id){
+      const t = state.tournaments.find(x=>x.id===id);if(!t) return
+      document.getElementById('tName').value = t.name
+      document.getElementById('tType').value = t.type
+      document.getElementById('tDate').value = t.date||''
+      document.getElementById('tTables').value = t.tables||''
+      // smazání a vytvoření novo/úprava
+      deleteTournament(id)
+      window.scrollTo({top:0,behavior:'smooth'})
+    }
+
+    function deleteTournament(id){
+      if(!confirm('Opravdu smazat turnaj?')) return
+      state.tournaments = state.tournaments.filter(x=>x.id!==id)
+      saveState(state);renderAll()
+    }
+
+    function showParticipants(id){
+      const t = state.tournaments.find(x=>x.id===id); if(!t) return
+      const list = (t.participants||[]).map(pid=>{
+        const p = state.players.find(pp=>pp.id===pid)
+        return p? (p.name+' ('+p.email+')') : pid
+      })
+      alert('Účastníci:\n' + (list.length?list.join('\n'):'žádní'))
+    }
+
+    // --- Přihlášení / registrace hráče ---
+    document.getElementById('registerPlayer').addEventListener('click',()=>{
+      const name = document.getElementById('pName').value.trim()
+      const email = document.getElementById('pEmail').value.trim()
+      if(!name || !email){alert('Zadej jméno a email');return}
+      const existing = state.players.find(p=>p.email.toLowerCase()===email.toLowerCase())
+      if(existing){state.currentPlayer = existing.id; saveState(state);updateHeader();alert('Účet nalezen a přihlášen.') ;return}
+      const p = {id:uid('p_'),name, email}
+      state.players.push(p); state.currentPlayer=p.id; saveState(state); updateHeader(); alert('Registrováno a přihlášeno jako '+name)
+    })
+
+    document.getElementById('loginPlayer').addEventListener('click',()=>{
+      const email = document.getElementById('pEmail').value.trim(); if(!email){alert('Zadej email');return}
+      const existing = state.players.find(p=>p.email.toLowerCase()===email.toLowerCase())
+      if(!existing){alert('Neexistující uživatel. Zaregistruj se.');return}
+      state.currentPlayer = existing.id; saveState(state); updateHeader(); alert('Přihlášen jako '+existing.name)
+    })
+
+    function updateHeader(){
+      const logged = document.getElementById('loggedAs')
+      if(state.currentPlayer){const p = state.players.find(pp=>pp.id===state.currentPlayer);logged.textContent = p?('Přihlášen: '+p.name):'Nezaregistrován'} else logged.textContent='Nezaregistrován'
+    }
+
+    // --- Vytvoření turnaje ---
+    document.getElementById('createT').addEventListener('click',()=>{
+      const name = document.getElementById('tName').value.trim(); if(!name){alert('Zadej název turnaje');return}
+      const type = document.getElementById('tType').value
+      const date = document.getElementById('tDate').value.trim()
+      const tables = parseInt(document.getElementById('tTables').value) || 1
+      const t = {id:uid('t_'),name,type,date,tables,participants:[],matches:[]}
+      state.tournaments.push(t); saveState(state); renderAll(); document.getElementById('tName').value='';
+      alert('Turnaj vytvořen: '+name)
+    })
+
+    document.getElementById('resetStorage').addEventListener('click',()=>{
+      if(!confirm('Smazat všechna data v localStorage?')) return
+      localStorage.removeItem(STORAGE_KEY); state = loadState(); renderAll(); updateHeader(); alert('Resetováno')
+    })
+
+    // --- Registrace hráče do turnaje ---
+    function registerToTournament(tid){
+      if(!state.currentPlayer){alert('Musíš být přihlášen jako hráč.');return}
+      const t = state.tournaments.find(x=>x.id===tid); if(!t) return
+      if(!t.participants) t.participants=[]
+      if(t.participants.includes(state.currentPlayer)){alert('Jsi již přihlášen.');return}
+      t.participants.push(state.currentPlayer)
+      saveState(state); renderAll(); alert('Přihlášeno do '+t.name)
+      openTournament(tid)
+    }
+
+    // --- Generování rozpisu (velmi jednoduché) ---
+    function generateSchedule(tid){
+      const t = state.tournaments.find(x=>x.id===tid); if(!t) return
+      const pids = (t.participants||[]).slice()
+      if(pids.length<2){alert('Potřebuješ alespoň 2 hráče.');return}
+      if(t.type==='roundrobin'){
+        // každý s každým
+        const matches = []
+        for(let i=0;i<pids.length;i++) for(let j=i+1;j<pids.length;j++) matches.push({id:uid('m_'),a:pids[i],b:pids[j],table:null,round:1})
+        t.matches = matches
+      } else {
+        // jednoduchý pavouk (pokud ne moc hráčů, doplníme BYE)
+        const players = pids.slice()
+        // pad to power of two byes
+        const nextPow2 = Math.pow(2, Math.ceil(Math.log2(Math.max(2,players.length))))
+        while(players.length<nextPow2) players.push(null) // null = bye
+        const matches = []
+        for(let i=0;i<players.length;i+=2){matches.push({id:uid('m_'),a:players[i],b:players[i+1],table:null,round:1})}
+        t.matches = matches
+      }
+      saveState(state); renderAll(); alert('Rozpis vygenerován ('+t.matches.length+' zápasů)')
+      openTournament(tid)
+    }
+
+    function renderMatchesFor(t){
+      matchesArea.innerHTML=''
+      if(!t.matches || !t.matches.length){matchesArea.appendChild(el('div',{class:'small-muted'},'Rozpis není vygenerován.')) ; return}
+      const tbl = el('table',{class:'table'})
+      tbl.appendChild(el('thead',{},el('tr',{},el('th',{},'Zápas'),el('th',{},'Hráč A'),el('th',{},'Hráč B'),el('th',{},'Stůl'),el('th',{},'Výsledek'))))
+      const tbody = el('tbody')
+      t.matches.forEach((m,idx)=>{
+        const pa = m.a? (state.players.find(x=>x.id===m.a)?.name || '---') : 'BYE'
+        const pb = m.b? (state.players.find(x=>x.id===m.b)?.name || '---') : 'BYE'
+        const tr = el('tr',{},
+          el('td',{},''+(idx+1)),
+          el('td',{},pa),
+          el('td',{},pb),
+          el('td',{},m.table || '-'),
+          el('td',{}, el('input',{type:'text',value:m.result||'',oninput:(e)=>{m.result=e.target.value; saveState(state)}}))
+        )
+        tbody.appendChild(tr)
+      })
+      tbl.appendChild(tbody)
+      matchesArea.appendChild(tbl)
+    }
+
+    // --- Zobrazení účastníků ---
+    function renderAll(){ renderTournaments(); if(state.tournaments.length){} }
+
+    // --- Admin modal ---
+    document.getElementById('openLogin').addEventListener('click',()=>{document.getElementById('modal').style.display='flex'})
+    document.getElementById('closeModal').addEventListener('click',()=>{document.getElementById('modal').style.display='none'})
+    document.getElementById('loginAdmin').addEventListener('click',()=>{
+      const name = document.getElementById('adminName').value.trim(); if(!name){alert('Zadej jméno admina');return}
+      // jednoduché admin přihlášení - uloží se jako hráč i admin (demo)
+      let p = state.players.find(x=>x.email==='__admin__')
+      if(!p){p={id:uid('p_'),name:name,email:'__admin__',admin:true}; state.players.push(p)} else {p.name = name; p.admin = true}
+      state.currentPlayer = p.id; saveState(state); updateHeader(); document.getElementById('modal').style.display='none'; alert('Přihlášen jako admin: '+name)
+    })
+
+    // --- Initial render ---
+    updateHeader(); renderAll()
+  </script>
+</body>
+</html>
